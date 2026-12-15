@@ -70,6 +70,9 @@ def transform_project(
         ensure_no_active_exclusive_job(db, project_id)
     lock = project_read_lock if preview else project_write_lock
     with lock(project_id):
+        if not preview:
+            # Re-check after acquiring the write lock in case a job was queued first.
+            ensure_no_active_exclusive_job(db, project_id)
         return _transform_project(project_id, transformation_input, preview, page, page_size, db, project)
 
 

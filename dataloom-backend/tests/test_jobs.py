@@ -786,6 +786,102 @@ class TestGuards:
         assert response.status_code == 200
         assert _count(db, models.Job) == 0
 
+    @pytest.mark.parametrize(
+        "endpoint",
+        [
+            "save",
+            "revert",
+            "undo",
+            "redo",
+            "reset",
+            "transform",
+            "pipeline_apply",
+            "merge_project",
+            "merge_file",
+            "delete_checkpoint",
+        ],
+    )
+    def test_mutating_endpoints_recheck_active_job_inside_write_lock(
+        self, client, db, test_user, project_id, twin_project_id, sample_csv, monkeypatch, endpoint
+    ):
+        from contextlib import contextmanager
+
+        from app.api.endpoints import merges, pipelines, projects, transformations, user_logs
+        from app.utils.project_locks import project_write_lock
+
+        _save(client, project_id, "cp1")
+        cp_id = _checkpoint_id(client, project_id, "cp1")
+        _transform(client, project_id, ADD_COLUMN)
+        if endpoint == "redo":
+            assert client.post(f"/projects/{project_id}/undo").status_code == 200
+
+        pipeline_id = None
+        if endpoint == "pipeline_apply":
+            p_res = client.post(
+                "/pipelines",
+                json={
+                    "name": "p",
+                    "project_id": project_id,
+                    "steps": [{"action_type": "sort", "action_details": SORT}],
+                },
+            )
+            assert p_res.status_code == 200, p_res.text
+            pipeline_id = p_res.json()["id"]
+
+        queued_job_id: dict[str, str] = {}
+
+        @contextmanager
+        def lock_and_queue_job(pid):
+            with project_write_lock(pid):
+                if str(pid) == project_id and "id" not in queued_job_id:
+                    job = _active_job(db, test_user, project_id, status="queued")
+                    queued_job_id["id"] = str(job.id)
+                yield
+
+        @contextmanager
+        def merge_locks_and_queue_job(src_pid, tgt_pid):
+            with lock_and_queue_job(src_pid):
+                yield
+
+        for mod in (projects, transformations, pipelines, merges, user_logs):
+            if hasattr(mod, "project_write_lock"):
+                monkeypatch.setattr(mod, "project_write_lock", lock_and_queue_job)
+        monkeypatch.setattr(merges, "_project_merge_locks", merge_locks_and_queue_job)
+
+        if endpoint == "save":
+            resp = client.post(f"/projects/{project_id}/save", params={"commit_message": "cp2"})
+        elif endpoint == "revert":
+            resp = client.post(f"/projects/{project_id}/revert", params={"checkpoint_id": cp_id})
+        elif endpoint == "undo":
+            resp = client.post(f"/projects/{project_id}/undo")
+        elif endpoint == "redo":
+            resp = client.post(f"/projects/{project_id}/redo")
+        elif endpoint == "reset":
+            resp = client.post(f"/projects/{project_id}/reset")
+        elif endpoint == "transform":
+            resp = client.post(f"/projects/{project_id}/transform", json=FILTER)
+        elif endpoint == "pipeline_apply":
+            resp = client.post(f"/pipelines/{pipeline_id}/apply", json={"project_id": project_id})
+        elif endpoint == "merge_project":
+            resp = client.post(
+                f"/projects/{project_id}/merge",
+                params={"preview": "false"},
+                json={"target_project_id": twin_project_id, "how": "inner", "left_on": ["name"], "right_on": ["name"]},
+            )
+        elif endpoint == "merge_file":
+            with open(sample_csv, "rb") as f:
+                resp = client.post(
+                    f"/projects/{project_id}/merge/file",
+                    params={"preview": "false"},
+                    data={"left_on": "name", "right_on": "name", "how": "inner"},
+                    files={"file": ("merge.csv", f, "text/csv")},
+                )
+        else:
+            resp = client.delete(f"/logs/checkpoints/{project_id}/{cp_id}")
+
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["active_job_id"] == queued_job_id["id"]
+
 
 class TestStartupRecovery:
     def test_interrupted_jobs_are_failed_on_startup(self, db, test_user, client, project_id, twin_project_id):

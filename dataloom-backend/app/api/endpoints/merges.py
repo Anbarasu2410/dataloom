@@ -275,6 +275,7 @@ def execute_project_merge(
     ensure_no_active_exclusive_job(db, project.project_id)
     # Commit execution under deterministic project locks
     with _project_merge_locks(project.project_id, target_project.project_id):
+        ensure_no_active_exclusive_job(db, project.project_id)
         left_df = read_project_df(project)
         is_self_merge = target_project.project_id == project.project_id
         right_df = left_df.copy() if is_self_merge else read_project_df(target_project)
@@ -343,6 +344,7 @@ def _commit_file_merge(
 ) -> dict:
     """Commit file merge under write lock, creating inventory and log entries only after merge validation."""
     with project_write_lock(project.project_id):
+        ensure_no_active_exclusive_job(db, project.project_id)
         left_df = read_project_df(project)
         try:
             merged_df = merge_dataframes(

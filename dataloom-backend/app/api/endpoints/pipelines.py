@@ -138,6 +138,7 @@ def apply_pipeline(
     # not reentrant, hence read_project_df rather than load_project_df.
     try:
         with project_write_lock(project.project_id):
+            ensure_no_active_exclusive_job(db, project.project_id)
             df = read_project_df(project)
             result_df = pipeline_service.apply_pipeline_to_project(db, project, pipeline, df)
     except TransformationError as e:

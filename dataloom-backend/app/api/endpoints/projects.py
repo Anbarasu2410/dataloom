@@ -255,6 +255,8 @@ def save_project(
     """
     ensure_no_active_exclusive_job(db, project_id)
     with project_write_lock(project_id):
+        # An exclusive job may have been queued while save waited for the lock.
+        ensure_no_active_exclusive_job(db, project_id)
         original_path = get_original_path(project.file_path)
         working_path = committed_working_path(project)
         if Path(working_path).resolve() == original_path.resolve():
@@ -310,6 +312,7 @@ def revert_to_checkpoint(
     """
     ensure_no_active_exclusive_job(db, project_id)
     with project_write_lock(project_id):
+        ensure_no_active_exclusive_job(db, project_id)
         return _revert_to_checkpoint(project_id, checkpoint_id, page, page_size, db, project)
 
 
@@ -482,6 +485,7 @@ def undo_last_transformation(
     """
     ensure_no_active_exclusive_job(db, project_id)
     with project_write_lock(project_id):
+        ensure_no_active_exclusive_job(db, project_id)
         return _undo_last_transformation(project_id, page, page_size, project, db)
 
 
@@ -580,6 +584,7 @@ def redo_last_transformation(
     """
     ensure_no_active_exclusive_job(db, project_id)
     with project_write_lock(project_id):
+        ensure_no_active_exclusive_job(db, project_id)
         return _redo_last_transformation(project_id, page, page_size, project, db)
 
 
@@ -703,6 +708,7 @@ def reset_project_endpoint(
     """
     ensure_no_active_exclusive_job(db, project_id)
     with project_write_lock(project_id):
+        ensure_no_active_exclusive_job(db, project_id)
         return reset_project(
             project_id,
             page,

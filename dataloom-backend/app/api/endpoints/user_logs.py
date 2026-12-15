@@ -146,6 +146,7 @@ def delete_project_checkpoint(
     """
     ensure_no_active_exclusive_job(db, project_id)
     with project_write_lock(project_id):
+        ensure_no_active_exclusive_job(db, project_id)
         delete_checkpoint(db, checkpoint_id, project_id)
         db.commit()
     return {"success": True, "message": "Checkpoint deleted"}
